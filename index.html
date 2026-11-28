@@ -146,6 +146,11 @@ const b64 = f => new Promise((ok, ng) => { const r = new FileReader();
   r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = ng; r.readAsDataURL(f); });
 const ext = f => { const m = (f.name || "").match(/\.([a-z0-9]+)$/i); return m ? m[1].toLowerCase() : (f.type.split("/")[1] || "jpg"); };
 const textB64 = s => btoa(unescape(encodeURIComponent(s)));
+// 動画の長さ（秒）。サーバーが分担を決めるのに使う
+const videoDuration = f => new Promise(ok => { const v = document.createElement("video"); v.preload = "metadata";
+  const done = x => { URL.revokeObjectURL(v.src); ok(x); };
+  v.onloadedmetadata = () => done(isFinite(v.duration) ? v.duration : 0); v.onerror = () => done(0);
+  setTimeout(() => done(0), 8000); v.src = URL.createObjectURL(f); });
 
 async function commit(entries, message) {
   for (let i = 0; i < 5; i++) {
@@ -183,6 +188,7 @@ async function send(jobKind) {
     const opts = {mode: $("o_mode").value, max_side: +$("o_max_side").value, keep_mouth: $("o_keep_mouth").checked};
     SL.forEach(([k]) => opts[k] = +$("o_" + k).value);
     const job = {id, kind: jobKind, target: kind, created: d.toISOString(), opts};
+    if (kind === "video") job.duration = await videoDuration(tgt);
     const jb = await gh(R() + "/git/blobs", {method: "POST", body: JSON.stringify({content: textB64(JSON.stringify(job, null, 1)), encoding: "base64"})});
     entries.push({path: `jobs/${id}/job.json`, mode: "100644", type: "blob", sha: jb.sha});
     msg.textContent = "仕上げ中…";
