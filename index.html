@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="顔入れ替え">
+<meta name="theme-color" content="#111318">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<title>顔入れ替えメーカー</title>
+<style>
+:root{--bg:#111318;--card:#1b1e25;--line:#2a2e38;--text:#eef0f4;--sub:#9aa1ae;--acc:#5b8cff;--ok:#3ecf8e;--ng:#ff6b6b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;padding:env(safe-area-inset-top) 0 40px}
+main{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:8px 0 4px}
+.sub{color:var(--sub);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0}
+.card h2{font-size:16px;margin:0 0 10px}
+label{display:block;font-size:14px;color:var(--sub);margin:10px 0 4px}
+input[type=text],input[type=password],select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0d0f13;color:var(--text);font-size:16px}
+input[type=file]{width:100%;color:var(--sub);font-size:14px}
+button{width:100%;padding:14px;border:0;border-radius:12px;background:var(--acc);color:#fff;font-size:16px;font-weight:600;margin-top:12px}
+button.sec{background:#2a2e38}
+button.small{width:auto;padding:8px 12px;font-size:13px;margin:6px 6px 0 0}
+button:disabled{opacity:.5}
+.tabs{display:flex;gap:8px}
+.tabs button{margin:0;background:#2a2e38}
+.tabs button.on{background:var(--acc)}
+.row{display:flex;align-items:center;gap:10px}
+.row input[type=range]{flex:1}
+.row span{width:34px;text-align:right;color:var(--sub);font-size:13px}
+.chk{display:flex;gap:8px;align-items:center;color:var(--text);font-size:15px;margin-top:10px}
+details summary{color:var(--sub);font-size:14px;margin-top:10px}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.thumbs img{width:56px;height:56px;object-fit:cover;border-radius:8px}
+.job{border-top:1px solid var(--line);padding:12px 0}
+.job:first-child{border-top:0}
+.st{font-size:13px;padding:2px 8px;border-radius:99px;background:#2a2e38;display:inline-block}
+.st.done{background:#1f3b2f;color:var(--ok)}.st.error{background:#3b1f22;color:var(--ng)}
+.job img,.job video{width:100%;border-radius:10px;margin-top:8px;background:#000}
+pre{white-space:pre-wrap;font:13px/1.5 inherit;color:var(--sub);background:#0d0f13;padding:10px;border-radius:10px;max-height:240px;overflow:auto}
+#msg{margin-top:10px;font-size:14px;color:var(--sub);white-space:pre-wrap}
+.bar{height:6px;background:#2a2e38;border-radius:9px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--acc);width:0}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<main>
+<h1>顔入れ替えメーカー</h1>
+<div class="sub">送ったらページを閉じてOK。KaggleのGPUで処理され、終わると下の「履歴」に結果が出ます。</div>
+
+<div class="card" id="setup">
+  <h2>初回設定</h2>
+  <label>GitHubのトークン（Fine-grained token）</label>
+  <input type="password" id="tok" placeholder="github_pat_..." autocomplete="off">
+  <label>データ用リポジトリ名</label>
+  <input type="text" id="repo" value="faceswap-data" autocapitalize="off">
+  <button id="saveBtn">保存して接続テスト</button>
+  <div id="setupMsg" class="sub" style="margin-top:8px"></div>
+</div>
+
+<div class="card" id="newJob">
+  <h2>新しく作る</h2>
+  <div class="tabs"><button id="tVid" class="on">動画</button><button id="tImg">写真</button></div>
+  <label>① 本人の写真（5〜10枚がおすすめ・正面と横向き）</label>
+  <input type="file" id="src" accept="image/*" multiple>
+  <div class="thumbs" id="srcThumbs"></div>
+  <label id="tgtLabel">② 顔を入れ替える動画（50MBまで）</label>
+  <input type="file" id="tgt" accept="video/*">
+  <div class="sub" id="tgtInfo"></div>
+
+  <details>
+    <summary>細かい設定（そのままでOK）</summary>
+    <label>入れ替える人</label>
+    <select id="o_mode"><option value="largest">一番大きく映っている人</option><option value="all">全員</option></select>
+    <label>出力の解像度</label>
+    <select id="o_max_side"><option value="1280">1280</option><option value="1920" selected>1920（標準）</option><option value="3840">3840（重い）</option></select>
+    <div id="sliders"></div>
+    <label class="chk"><input type="checkbox" id="o_keep_mouth" checked> 口の中は元動画のまま（食べる動画向け）</label>
+  </details>
+
+  <button id="pvBtn">まず3コマで試す（約5分）</button>
+  <button id="fullBtn" class="sec">本番を作る</button>
+  <div class="bar" id="upBar" hidden><i></i></div>
+  <div id="msg"></div>
+</div>
+
+<div class="card">
+  <h2 style="display:flex;justify-content:space-between;align-items:center">履歴 <button class="small sec" id="reload" style="margin:0">更新</button></h2>
+  <div id="jobs" class="sub">まだありません</div>
+</div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const API = "https://api.github.com";
+const SL = [["identity","本人らしさ",50],["shape","輪郭を本人に寄せる",60],["skin","肌の色を本人に寄せる",20],["lighting","光の当たり方を合わせる",60],
+            ["depth","立体感・ツヤ",70],["eye_light","目の光",80],["expression","口元の動きを合わせる",60]];
+let cfg = {tok: localStorage.fsTok || "", repo: localStorage.fsRepo || "faceswap-data", owner: localStorage.fsOwner || ""};
+let kind = "video", pollTimer = null, urls = {};
+
+$("tok").value = cfg.tok; $("repo").value = cfg.repo;
+if (cfg.tok && cfg.owner) $("setup").open = false, $("setupMsg").textContent = "接続済み: " + cfg.owner + "/" + cfg.repo;
+$("sliders").innerHTML = SL.map(([k, n, v]) =>
+  `<label>${n}</label><div class="row"><input type="range" id="o_${k}" min="0" max="100" value="${v}" oninput="this.nextElementSibling.textContent=this.value"><span>${v}</span></div>`).join("");
+
+async function gh(path, opt = {}) {
+  const r = await fetch(API + path, {cache: "no-store", ...opt,
+    headers: {Authorization: "Bearer " + cfg.tok, Accept: opt.accept || "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28", ...(opt.body ? {"Content-Type": "application/json"} : {})}});
+  if (!r.ok) { const t = await r.text(); const e = new Error(r.status + " " + t.slice(0, 200)); e.status = r.status; throw e; }
+  return opt.raw ? r : (r.status === 204 ? null : r.json());
+}
+const R = () => `/repos/${cfg.owner}/${cfg.repo}`;
+
+$("saveBtn").onclick = async () => {
+  cfg.tok = $("tok").value.trim(); cfg.repo = $("repo").value.trim();
+  $("setupMsg").textContent = "確認中…";
+  try {
+    const u = await gh("/user"); cfg.owner = u.login;
+    const rp = await gh(R());
+    localStorage.fsTok = cfg.tok; localStorage.fsRepo = cfg.repo; localStorage.fsOwner = cfg.owner;
+    $("setupMsg").textContent = "接続OK: " + rp.full_name + (rp.private ? "（非公開）" : "（⚠️公開リポジトリです。非公開にしてください）");
+    loadJobs();
+  } catch (e) {
+    $("setupMsg").textContent = "接続できません: " + (e.status === 404 ? "リポジトリ名かトークンの権限を確認してください" : e.message);
+  }
+};
+
+function setKind(k) {
+  kind = k; $("tVid").classList.toggle("on", k === "video"); $("tImg").classList.toggle("on", k === "image");
+  $("tgt").accept = k === "video" ? "video/*" : "image/*"; $("tgt").value = ""; $("tgtInfo").textContent = "";
+  $("tgtLabel").textContent = k === "video" ? "② 顔を入れ替える動画（50MBまで）" : "② 顔を入れ替える写真";
+  $("pvBtn").hidden = k === "image"; $("fullBtn").textContent = k === "image" ? "写真を作る" : "本番を作る";
+  $("fullBtn").className = k === "image" ? "" : "sec";
+}
+$("tVid").onclick = () => setKind("video"); $("tImg").onclick = () => setKind("image");
+$("src").onchange = () => { $("srcThumbs").innerHTML = ""; [...$("src").files].slice(0, 12).forEach(f => {
+  const i = new Image(); i.src = URL.createObjectURL(f); $("srcThumbs").appendChild(i); }); };
+$("tgt").onchange = () => { const f = $("tgt").files[0]; if (f) $("tgtInfo").textContent = (f.size / 1048576).toFixed(1) + "MB"; };
+
+const b64 = f => new Promise((ok, ng) => { const r = new FileReader();
+  r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = ng; r.readAsDataURL(f); });
+const ext = f => { const m = (f.name || "").match(/\.([a-z0-9]+)$/i); return m ? m[1].toLowerCase() : (f.type.split("/")[1] || "jpg"); };
+const textB64 = s => btoa(unescape(encodeURIComponent(s)));
+
+async function commit(entries, message) {
+  for (let i = 0; i < 5; i++) {
+    const ref = await gh(R() + "/git/ref/heads/main");
+    const head = ref.object.sha;
+    const c = await gh(R() + "/git/commits/" + head);
+    const tree = await gh(R() + "/git/trees", {method: "POST", body: JSON.stringify({base_tree: c.tree.sha, tree: entries})});
+    const nc = await gh(R() + "/git/commits", {method: "POST", body: JSON.stringify({message, tree: tree.sha, parents: [head]})});
+    try { await gh(R() + "/git/refs/heads/main", {method: "PATCH", body: JSON.stringify({sha: nc.sha, force: false})}); return; }
+    catch (e) { if (e.status !== 422) throw e; await new Promise(r => setTimeout(r, 1500)); }
+  }
+  throw new Error("保存が混み合っています。少し待ってもう一度");
+}
+
+async function send(jobKind) {
+  const msg = $("msg"), bar = $("upBar"), fill = bar.firstElementChild;
+  if (!cfg.tok || !cfg.owner) return msg.textContent = "先に「初回設定」をしてください";
+  const srcs = [...$("src").files], tgt = $("tgt").files[0];
+  if (!srcs.length) return msg.textContent = "① 本人の写真を選んでください";
+  if (!tgt) return msg.textContent = "② 入れ替える" + (kind === "video" ? "動画" : "写真") + "を選んでください";
+  if (tgt.size > 90 * 1048576) return msg.textContent = "動画が大きすぎます（90MBまで）。iPhoneの写真アプリで短く切るか、低い画質で書き出してください";
+  $("pvBtn").disabled = $("fullBtn").disabled = true; bar.hidden = false;
+  try {
+    const d = new Date(), p = n => String(n).padStart(2, "0");
+    const id = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    const files = [...srcs.map((f, i) => [f, `source_${i + 1}.${ext(f)}`]), [tgt, `target.${ext(tgt)}`]];
+    const total = files.reduce((a, [f]) => a + f.size, 0); let doneB = 0;
+    const entries = [];
+    for (const [f, name] of files) {
+      msg.textContent = `送信中… ${name}`;
+      const blob = await gh(R() + "/git/blobs", {method: "POST", body: JSON.stringify({content: await b64(f), encoding: "base64"})});
+      entries.push({path: `jobs/${id}/in/${name}`, mode: "100644", type: "blob", sha: blob.sha});
+      doneB += f.size; fill.style.width = (doneB / total * 100) + "%";
+    }
+    const opts = {mode: $("o_mode").value, max_side: +$("o_max_side").value, keep_mouth: $("o_keep_mouth").checked};
+    SL.forEach(([k]) => opts[k] = +$("o_" + k).value);
+    const job = {id, kind: jobKind, target: kind, created: d.toISOString(), opts};
+    const jb = await gh(R() + "/git/blobs", {method: "POST", body: JSON.stringify({content: textB64(JSON.stringify(job, null, 1)), encoding: "base64"})});
+    entries.push({path: `jobs/${id}/job.json`, mode: "100644", type: "blob", sha: jb.sha});
+    msg.textContent = "仕上げ中…";
+    await commit(entries, `new job ${id} (${jobKind})`);
+    msg.textContent = "送りました！ このページは閉じてOKです。結果は下の履歴に出ます";
+    $("src").value = ""; $("tgt").value = ""; $("srcThumbs").innerHTML = ""; $("tgtInfo").textContent = "";
+    setTimeout(loadJobs, 1500);
+  } catch (e) { msg.textContent = "送れませんでした: " + e.message; }
+  $("pvBtn").disabled = $("fullBtn").disabled = false; bar.hidden = true; fill.style.width = 0;
+}
+$("pvBtn").onclick = () => send("preview");
+$("fullBtn").onclick = () => send(kind === "image" ? "full" : "full");
+
+async function rawBlob(sha, type) {
+  if (urls[sha]) return urls[sha];
+  const r = await gh(R() + "/git/blobs/" + sha, {accept: "application/vnd.github.raw", raw: true});
+  const b = new Blob([await r.arrayBuffer()], {type});
+  return urls[sha] = URL.createObjectURL(b);
+}
+const LABEL = {queued: "順番待ち", uploading: "Kaggleへ送信中", running: "処理中", downloading: "受け取り中", done: "完成", error: "失敗"};
+const fmt = s => s ? new Date(s).toLocaleString("ja-JP", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"}) : "";
+
+async function loadJobs() {
+  if (!cfg.tok || !cfg.owner) return;
+  clearTimeout(pollTimer);
+  let tree;
+  try {
+    const ref = await gh(R() + "/git/ref/heads/main");
+    tree = (await gh(R() + `/git/trees/${ref.object.sha}?recursive=1`)).tree;
+  } catch (e) { $("jobs").textContent = "読み込めません: " + e.message; return; }
+  const jobs = {};
+  tree.filter(t => t.type === "blob" && t.path.startsWith("jobs/")).forEach(t => {
+    const [, id, ...rest] = t.path.split("/"); if (!id || id === ".keep" || !rest.length) return;
+    (jobs[id] = jobs[id] || {id, files: {}}).files[rest.join("/")] = t;
+  });
+  const ids = Object.keys(jobs).sort().reverse();
+  if (!ids.length) { $("jobs").textContent = "まだありません"; return; }
+  let active = false;
+  const box = document.createElement("div");
+  for (const id of ids) {
+    const j = jobs[id]; let st = {state: "queued", msg: "GitHubで順番待ち"}, job = {};
+    try { if (j.files["status.json"]) st = JSON.parse(await (await gh(R() + "/git/blobs/" + j.files["status.json"].sha, {accept: "application/vnd.github.raw", raw: true})).text()); } catch (e) {}
+    try { if (j.files["job.json"]) job = JSON.parse(await (await gh(R() + "/git/blobs/" + j.files["job.json"].sha, {accept: "application/vnd.github.raw", raw: true})).text()); } catch (e) {}
+    if (!["done", "error"].includes(st.state)) active = true;
+    const el = document.createElement("div"); el.className = "job";
+    const what = job.kind === "preview" ? "お試し3コマ" : (job.target === "image" ? "写真" : "動画");
+    el.innerHTML = `<div><span class="st ${st.state}">${LABEL[st.state] || st.state}</span> <b>${what}</b> <span class="sub">${fmt(job.created)}</span></div>
+      <div class="sub" style="margin-top:4px">${st.msg || ""}</div><div class="media"></div><div class="act"></div>`;
+    const media = el.querySelector(".media"), act = el.querySelector(".act");
+    if (st.state === "done") {
+      const f = j.files;
+      if (f["out/result.mp4"]) {
+        const b = document.createElement("button"); b.className = "small"; b.textContent = "動画を表示";
+        b.onclick = async () => { b.textContent = "読み込み中…"; const u = await rawBlob(f["out/result.mp4"].sha, "video/mp4");
+          media.innerHTML = `<video src="${u}" controls playsinline></video>`;
+          b.remove(); addDl(act, u, `faceswap_${id}.mp4`, "動画を保存"); };
+        act.appendChild(b);
+      }
+      for (const k of ["out/preview.jpg", "out/result.jpg"]) if (f[k]) {
+        const u = await rawBlob(f[k].sha, "image/jpeg");
+        media.insertAdjacentHTML("beforeend", `<img src="${u}">`);
+        addDl(act, u, `faceswap_${id}_${k.slice(4)}`, k.includes("preview") ? "比較画像を保存" : "写真を保存");
+      }
+      if (st.report) { const d = document.createElement("details"); d.innerHTML = `<summary>結果レポート</summary><pre></pre>`;
+        d.querySelector("pre").textContent = st.report.replace(/\*\*/g, ""); el.appendChild(d); }
+    }
+    if (st.state === "error" && st.log) { const d = document.createElement("details"); d.innerHTML = `<summary>詳しいログ</summary><pre></pre>`;
+      d.querySelector("pre").textContent = st.log; el.appendChild(d); }
+    if (["done", "error"].includes(st.state) || st.state === "queued") {
+      const del = document.createElement("button"); del.className = "small sec"; del.textContent = "削除";
+      del.onclick = async () => { if (!confirm("この結果を削除しますか？")) return; del.disabled = true;
+        await commit(Object.keys(j.files).map(p => ({path: `jobs/${id}/${p}`, mode: "100644", type: "blob", sha: null})), `delete ${id}`);
+        loadJobs(); };
+      act.appendChild(del);
+    }
+    box.appendChild(el);
+  }
+  $("jobs").replaceChildren(box);
+  if (active) pollTimer = setTimeout(loadJobs, 20000);
+}
+function addDl(act, url, name, label) {
+  const a = document.createElement("a"); a.href = url; a.download = name; a.textContent = label;
+  a.className = "small"; a.style.cssText = "display:inline-block;margin:6px 12px 0 0;font-size:14px"; act.appendChild(a);
+}
+$("reload").onclick = loadJobs;
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadJobs(); });
+loadJobs();
+</script>
+</body>
+</html>
