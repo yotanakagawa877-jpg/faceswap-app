@@ -230,7 +230,7 @@ async function loadJobs() {
     const el = document.createElement("div"); el.className = "job";
     const what = job.kind === "preview" ? "お試し3コマ" : (job.target === "image" ? "写真" : "動画");
     el.innerHTML = `<div><span class="st ${st.state}">${LABEL[st.state] || st.state}</span> <b>${what}</b> <span class="sub">${fmt(job.created)}</span></div>
-      <div class="sub" style="margin-top:4px">${st.msg || ""}</div><div class="media"></div><div class="act"></div>`;
+      <div class="sub msg" style="margin-top:4px">${st.msg || ""}</div><div class="media"></div><div class="act"></div>`;
     const media = el.querySelector(".media"), act = el.querySelector(".act");
     if (st.state === "done") {
       const f = j.files;
@@ -251,7 +251,10 @@ async function loadJobs() {
     }
     if (st.state === "error" && st.log) { const d = document.createElement("details"); d.innerHTML = `<summary>詳しいログ</summary><pre></pre>`;
       d.querySelector("pre").textContent = st.log; el.appendChild(d); }
-    if (st.state === "error" && Object.keys(j.files).some(p => p.startsWith("in/"))) {
+    const retrying = st.state === "error" && (job.retry || 0) > (st.retry || 0);
+    if (retrying) el.querySelector(".msg").textContent = "やり直しを受け付けました（1〜2分で始まります）";
+    if (retrying) active = true;
+    if (st.state === "error" && !retrying && Object.keys(j.files).some(p => p.startsWith("in/"))) {
       const rt = document.createElement("button"); rt.className = "small"; rt.textContent = "もう一度";
       rt.onclick = async () => { rt.disabled = true; rt.textContent = "送信中…";
         try {
