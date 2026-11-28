@@ -251,6 +251,17 @@ async function loadJobs() {
     }
     if (st.state === "error" && st.log) { const d = document.createElement("details"); d.innerHTML = `<summary>詳しいログ</summary><pre></pre>`;
       d.querySelector("pre").textContent = st.log; el.appendChild(d); }
+    if (st.state === "error" && Object.keys(j.files).some(p => p.startsWith("in/"))) {
+      const rt = document.createElement("button"); rt.className = "small"; rt.textContent = "もう一度";
+      rt.onclick = async () => { rt.disabled = true; rt.textContent = "送信中…";
+        try {
+          const nj = {...job, retry: (job.retry || 0) + 1};
+          const b = await gh(R() + "/git/blobs", {method: "POST", body: JSON.stringify({content: textB64(JSON.stringify(nj, null, 1)), encoding: "base64"})});
+          await commit([{path: `jobs/${id}/job.json`, mode: "100644", type: "blob", sha: b.sha}], `retry ${id}`);
+          setTimeout(loadJobs, 1500);
+        } catch (e) { rt.textContent = "失敗: " + e.message; } };
+      act.appendChild(rt);
+    }
     if (["done", "error"].includes(st.state) || st.state === "queued") {
       const del = document.createElement("button"); del.className = "small sec"; del.textContent = "削除";
       del.onclick = async () => { if (!confirm("この結果を削除しますか？")) return; del.disabled = true;
