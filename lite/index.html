@@ -76,7 +76,7 @@ const P = new URLSearchParams(location.search);
 const LOCAL = P.has("local");                 // テスト用: ./models/ から読む
 const FORCE_WASM = P.has("wasm");
 const MODELS = {det: "det_10g.onnx", rec: "w600k_r50.fp16.onnx", swap: "hyperswap_1b_256.onnx"};
-const CACHE = "fs-lite-models-v1";
+const CACHE = "fs-lite-models-v2";
 const ARC112 = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
 const ARC128 = [[0.36167656, 0.40387734], [0.63696719, 0.40235469], [0.50019687, 0.56044219], [0.38710391, 0.72160547], [0.61507734, 0.72034453]];
 let EP = "webgpu";
@@ -96,9 +96,12 @@ async function manifest() {
   if (LOCAL) return (await fetch("models/manifest.json")).json();
   return (await ghRaw("manifest.json")).json();
 }
+// 分割したデータを1つずつ直接保存する（メモリにためない＝ページが落ちない）
+const partKey = (man, f, i) => `/m/${f}?${man.files[f].sha}&p=${i}`;
 async function haveAll(man) {
   const c = await caches.open(CACHE);
-  for (const f of Object.values(MODELS)) if (!(await c.match("/m/" + f + "?" + man.files[f].sha))) return false;
+  for (const f of Object.values(MODELS))
+    for (let i = 0; i < man.files[f].parts.length; i++) if (!(await c.match(partKey(man, f, i)))) return false;
   return true;
 }
 async function download(onProg) {
@@ -117,34 +120,41 @@ async function download(onProg) {
   const total = Object.values(MODELS).reduce((a, f) => a + man.files[f].size, 0);
   let got = 0;
   for (const f of Object.values(MODELS)) {
-    const key = "/m/" + f + "?" + man.files[f].sha;
-    if (await c.match(key)) { got += man.files[f].size; onProg(got / total); continue; }
-    const parts = [];
-    for (const p of man.files[f].parts) {
+    for (let i = 0; i < man.files[f].parts.length; i++) {
+      const key = partKey(man, f, i);
+      const hit = await c.match(key);
+      if (hit) { got += +(hit.headers.get("X-Size") || 0); onProg(got / total); continue; }
+      const p = man.files[f].parts[i];
       const r = LOCAL ? await fetch("models/" + p) : await ghRaw(p);
-      const reader = r.body.getReader(); const chunks = [];
-      for (;;) { const {done, value} = await reader.read(); if (done) break; chunks.push(value); got += value.length; onProg(got / total); }
-      parts.push(new Blob(chunks));
+      let n = 0;
+      const counter = new TransformStream({transform(chunk, ctl) { n += chunk.length; got += chunk.length; onProg(got / total); ctl.enqueue(chunk); }});
+      const body = r.body.pipeThrough(counter);
+      // いったん受け取り終わってから保存（途中で切れた不完全なデータを保存しない）
+      const blob = await new Response(body).blob();
+      if (blob.size !== n) throw new Error("ダウンロードが途中で切れました。もう一度押してください");
+      await c.put(key, new Response(blob, {headers: {"Content-Type": "application/octet-stream", "X-Size": String(n)}}));
     }
-    const blob = new Blob(parts);
-    try { await c.put(key, new Response(blob, {headers: {"Content-Type": "application/octet-stream"}})); }
-    catch (e) { MEM[f] = blob; NOPERSIST = true; }   // 保存容量が足りないときは、このページを開いている間だけ使う
   }
   // 古い版を消す
   for (const req of await c.keys()) {
     const u = new URL(req.url); const name = u.pathname.split("/").pop();
-    if (!Object.values(MODELS).includes(name) || u.search.slice(1) !== man.files[name]?.sha) await c.delete(req);
+    if (!Object.values(MODELS).includes(name) || !u.search.startsWith("?" + man.files[name].sha)) await c.delete(req);
   }
   return man;
 }
-const MEM = {}; let NOPERSIST = false;
 async function modelBytes(name) {
-  if (MEM[MODELS[name]]) return new Uint8Array(await MEM[MODELS[name]].arrayBuffer());
   const man = JSON.parse(localStorage.fsLiteMan || "null") || await manifest();
-  const c = await caches.open(CACHE);
-  const r = await c.match("/m/" + MODELS[name] + "?" + man.files[MODELS[name]].sha);
-  if (!r) throw new Error("AIデータがありません。先に「準備」をしてください");
-  return new Uint8Array(await r.arrayBuffer());
+  const f = MODELS[name], info = man.files[f], c = await caches.open(CACHE);
+  const out = new Uint8Array(info.size);   // 最初に1つだけ確保して、分割データを順に詰める
+  let off = 0;
+  for (let i = 0; i < info.parts.length; i++) {
+    const r = await c.match(partKey(man, f, i));
+    if (!r) throw new Error("AIデータがありません。先に「準備」をしてください");
+    const b = new Uint8Array(await r.arrayBuffer());
+    out.set(b, off); off += b.length;
+  }
+  if (off !== info.size) throw new Error("AIデータが壊れています。「準備」をやり直してください");
+  return out;
 }
 const sessions = {};
 async function session(name) {
@@ -299,9 +309,8 @@ $("dlBtn").onclick = async () => {
   try {
     const man = await download(v => { bar("dlBar", v); $("dlMsg").textContent = `ダウンロード中… ${(100 * v).toFixed(0)}%`; });
     localStorage.fsLiteMan = JSON.stringify(man);
-    $("dlMsg").textContent = NOPERSIST ? "準備OK（保存容量が足りないため、ページを閉じると次回もう一度ダウンロードが必要です）"
-                                       : "準備OK。次からはダウンロード不要です。";
-    if (!NOPERSIST) $("setupCard").hidden = true;
+    $("dlMsg").textContent = "準備OK。次からはダウンロード不要です。";
+    $("setupCard").hidden = true;
   } catch (e) { $("dlMsg").textContent = "準備できませんでした: " + e.message; }
   $("dlBtn").disabled = false; bar("dlBar", null);
 };
@@ -344,6 +353,7 @@ $("runBtn").onclick = async () => {
     const iod = Math.hypot(face.kps[1][0] - face.kps[0][0], face.kps[1][1] - face.kps[0][1]);
     const k = Math.max(1, Math.min(2, Math.round(iod / 0.275 / 256)));   // 顔が大きければ 512 で処理
     const passes = $("strong").checked ? 2 : 1;
+    await release("det"); await release("rec");   // メモリ節約: 入れ替えAI（大きい）を読む前に他を片付ける
     for (let p = 0; p < passes; p++) {
       msg.textContent = `入れ替え中… ${p + 1}/${passes}（初回はGPUの準備で少し時間がかかります）`;
       bar("runBar", 0.4 + 0.55 * p / passes);
