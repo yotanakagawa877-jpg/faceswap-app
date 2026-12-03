@@ -1,13 +1,20 @@
 "use strict";
+$("ver") && ($("ver").textContent = "v6");
 const $ = id => document.getElementById(id);
 const P = new URLSearchParams(location.search);
 const LOCAL = P.has("local");                 // テスト用: ./models/ から読む
-const FORCE_WASM = P.has("wasm");
+// GPUで落ちたことがあれば、次からはCPUで処理（設定で切り替え可）
+let MODE = P.has("wasm") ? "wasm" : (localStorage.fsLiteMode || "auto");
+(() => { const a = JSON.parse(localStorage.fsLiteLog || "[]");
+  if (a.length && MODE === "auto" && a.some(l => l.includes("(webgpu)")) && a.some(l => l.includes("入れ替えボタン"))) {
+    MODE = "wasm"; localStorage.fsLiteMode = "wasm"; localStorage.fsLiteAutoCPU = "1";
+  } })();
+const FORCE_WASM = MODE === "wasm";
 const MODELS = {det: "det_10g.onnx", rec: "w600k_r50.fp16.onnx", swap: "hyperswap_1b_256.q8.onnx"};
 const CACHE = "fs-lite-models-v3";
 const ARC112 = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
 const ARC128 = [[0.36167656, 0.40387734], [0.63696719, 0.40235469], [0.50019687, 0.56044219], [0.38710391, 0.72160547], [0.61507734, 0.72034453]];
-let EP = "webgpu";
+let EP = "webgpu", GPUINFO = "";
 // どこで落ちたか分かるように、手順を記録しておく（ページが落ちても残る）
 function step(t) {
   const m = (performance.memory?.usedJSHeapSize ? ` JS:${Math.round(performance.memory.usedJSHeapSize / 1048576)}MB` : "");
@@ -223,7 +230,9 @@ async function swapOnce(img, face, emb, k) {
       const p = 4 * ((y * k + ti) * size + (x * k + tj)), q = y * S + x;
       t[q] = cd[p] / 127.5 - 1; t[n + q] = cd[p + 1] / 127.5 - 1; t[2 * n + q] = cd[p + 2] / 127.5 - 1;
     }
+    step(`タイル ${ti * k + tj + 1}/${k * k} 計算開始${GPUINFO}`);
     const r = await sess.run({source: src, target: new ort.Tensor("float32", t, [1, 3, S, S])});
+    step(`タイル ${ti * k + tj + 1}/${k * k} 計算完了`);
     const o = r.output.data, mk = r.mask.data;
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const q = y * S + x, P2 = (y * k + ti) * size + (x * k + tj);
@@ -231,6 +240,7 @@ async function swapOnce(img, face, emb, k) {
       outM[P2] = Math.min(1, Math.max(0, mk[q]));
     }
   }
+  step("合成中");
   // 入れ替えた顔を、マスク付きで元の写真に戻す
   const bm = boxMask(size, 0.3);
   const pc = canvas(size, size), pg = pc.getContext("2d"), id = pg.createImageData(size, size);
@@ -274,9 +284,14 @@ $("dlBtn").onclick = async () => {
     if (man && (cfg.tok || LOCAL)) { try { const m2 = await manifest(); if (JSON.stringify(m2) !== JSON.stringify(man)) { man = null; $("dlMsg").textContent = "AIデータが新しくなりました。もう一度「準備」を押してください（変わった分だけダウンロードします）"; } } catch (e) {} }
     if (man && await haveAll(man)) $("setupCard").hidden = true;
   } catch (e) {}
-  const gpu = !FORCE_WASM && "gpu" in navigator && await navigator.gpu.requestAdapter().catch(() => null);
-  EP = gpu ? "webgpu" : "wasm";
-  $("env").textContent = gpu ? "GPU（WebGPU）で処理します" : "GPUが使えないため、CPU（遅い）で処理します";
+  const gpu = "gpu" in navigator && await navigator.gpu.requestAdapter().catch(() => null);
+  EP = gpu && !FORCE_WASM ? "webgpu" : "wasm";
+  let info = "";
+  if (gpu) { info = ` [f16:${gpu.features.has("shader-f16") ? "あり" : "なし"} buf:${Math.round(gpu.limits.maxBufferSize / 1048576)}MB bind:${Math.round(gpu.limits.maxStorageBufferBindingSize / 1048576)}MB]`; GPUINFO = info; }
+  $("env").innerHTML = (EP === "webgpu" ? "GPU（WebGPU）で処理します" : "CPUで処理します（GPUより遅いが安定）") + info +
+    `<br><label class="chk"><input type="checkbox" id="useCpu" ${FORCE_WASM ? "checked" : ""}> CPUで処理する</label>` +
+    (localStorage.fsLiteAutoCPU ? "<br>前回GPUで落ちたため、自動でCPUに切り替えました。" : "");
+  $("useCpu").onchange = e => { localStorage.fsLiteMode = e.target.checked ? "wasm" : "auto"; localStorage.removeItem("fsLiteAutoCPU"); location.reload(); };
 })();
 
 $("runBtn").onclick = async () => {
