@@ -1,6 +1,6 @@
 "use strict";
-$("ver") && ($("ver").textContent = "v6");
 const $ = id => document.getElementById(id);
+$("ver") && ($("ver").textContent = "v6");
 const P = new URLSearchParams(location.search);
 const LOCAL = P.has("local");                 // テスト用: ./models/ から読む
 // GPUで落ちたことがあれば、次からはCPUで処理（設定で切り替え可）
