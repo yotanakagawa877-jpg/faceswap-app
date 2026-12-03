@@ -35,7 +35,7 @@ a{color:var(--acc)}
 </head>
 <body>
 <main>
-<h1>顔入れ替え Lite <span class="sub" id="ver">v4</span></h1>
+<h1>顔入れ替え Lite <span class="sub" id="ver">v5</span></h1>
 <div class="card" id="crashCard" hidden style="border-color:#ff6b6b"><h2>前回止まった場所</h2><pre id="crashLog" style="white-space:pre-wrap;font-size:12px;color:#9aa1ae;margin:0"></pre><button class="sec" id="crashClear">消す</button></div>
 <div class="sub">iPhoneのGPUだけで処理します（無料・写真は外に送りません）。処理中は画面を開いたままにしてください。</div>
 
@@ -342,7 +342,11 @@ $("dlBtn").onclick = async () => {
   $("dlBtn").disabled = false; bar("dlBar", null);
 };
 (async () => {
-  try { const man = JSON.parse(localStorage.fsLiteMan || "null"); if (man && await haveAll(man)) $("setupCard").hidden = true; } catch (e) {}
+  try {
+    let man = JSON.parse(localStorage.fsLiteMan || "null");
+    if (man && (cfg.tok || LOCAL)) { try { const m2 = await manifest(); if (JSON.stringify(m2) !== JSON.stringify(man)) { man = null; $("dlMsg").textContent = "AIデータが新しくなりました。もう一度「準備」を押してください（変わった分だけダウンロードします）"; } } catch (e) {} }
+    if (man && await haveAll(man)) $("setupCard").hidden = true;
+  } catch (e) {}
   const gpu = !FORCE_WASM && "gpu" in navigator && await navigator.gpu.requestAdapter().catch(() => null);
   EP = gpu ? "webgpu" : "wasm";
   $("env").textContent = gpu ? "GPU（WebGPU）で処理します" : "GPUが使えないため、CPU（遅い）で処理します";
