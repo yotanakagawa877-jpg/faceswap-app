@@ -161,6 +161,7 @@ async function download(onProg) {
 async function modelBytes(name) {
   const man = JSON.parse(localStorage.fsLiteMan || "null") || await manifest();
   const f = MODELS[name], info = man.files[f], c = await caches.open(CACHE);
+  if (!info) { localStorage.removeItem("fsLiteMan"); $("setupCard").hidden = false; throw new Error("AIデータが新しくなりました。上の「AIデータを準備する」をもう一度押してください"); }
   const out = new Uint8Array(info.size);   // 最初に1つだけ確保して、分割データを順に詰める
   let off = 0;
   for (let i = 0; i < info.parts.length; i++) {
