@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-$("ver") && ($("ver").textContent = "v6");
+$("ver") && ($("ver").textContent = "v7");
 const P = new URLSearchParams(location.search);
 const LOCAL = P.has("local");                 // テスト用: ./models/ から読む
 // GPUで落ちたことがあれば、次からはCPUで処理（設定で切り替え可）
@@ -10,7 +10,8 @@ let MODE = P.has("wasm") ? "wasm" : (localStorage.fsLiteMode || "auto");
     MODE = "wasm"; localStorage.fsLiteMode = "wasm"; localStorage.fsLiteAutoCPU = "1";
   } })();
 const FORCE_WASM = MODE === "wasm";
-const MODELS = {det: "det_10g.onnx", rec: "w600k_r50.fp16.onnx", swap: "hyperswap_1b_256.q8.onnx"};
+const MODELS = {det: "det_10g.onnx", rec: "w600k_r50.fp16.onnx",
+  swap0: "hyperswap_1b_256.q8.p0.onnx", swap1: "hyperswap_1b_256.q8.p1.onnx", swap2: "hyperswap_1b_256.q8.p2.onnx"};
 const CACHE = "fs-lite-models-v3";
 const ARC112 = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
 const ARC128 = [[0.36167656, 0.40387734], [0.63696719, 0.40235469], [0.50019687, 0.56044219], [0.38710391, 0.72160547], [0.61507734, 0.72034453]];
@@ -19,6 +20,7 @@ let EP = "webgpu", GPUINFO = "";
 function step(t) {
   const m = (performance.memory?.usedJSHeapSize ? ` JS:${Math.round(performance.memory.usedJSHeapSize / 1048576)}MB` : "");
   const line = new Date().toLocaleTimeString("ja-JP") + " " + t + m;
+  if (LOCAL) console.log("STEP " + Date.now() / 1000 + " " + t);
   const a = JSON.parse(localStorage.fsLiteLog || "[]"); a.push(line); localStorage.fsLiteLog = JSON.stringify(a.slice(-30));
 }
 function stepDone() { localStorage.removeItem("fsLiteLog"); }
@@ -114,7 +116,7 @@ async function session(name) {
   const bytes = await modelBytes(name);
   step(`${name} 読み込み済み ${bytes.length}・AI準備開始(${EP})`);
   // 入れ替えAIは圧縮したまま使う（最適化で元の大きさに戻さない）。重みの並べ替えコピーも作らない
-  const big = name === "swap";
+  const big = name.startsWith("swap");
   const opts = {executionProviders: EP === "webgpu" ? [{name: "webgpu", preferredLayout: "NCHW"}, "wasm"] : ["wasm"],
                 graphOptimizationLevel: big ? "disabled" : "all", enableCpuMemArena: false, enableMemPattern: !big};
   let b = bytes;
@@ -221,19 +223,32 @@ async function swapOnce(img, face, emb, k) {
   const crop = warp(img, M, size);
   const cd = crop.getContext("2d").getImageData(0, 0, size, size).data;
   const outRGB = new Float32Array(size * size * 3), outM = new Float32Array(size * size);
-  const sess = await session("swap");
-  const src = new ort.Tensor("float32", emb, [1, 512]);
-  // 大きい顔は「間引いたタイル」に分けて 256 ずつ入れ替え（Pixel Boost）
+  const man = JSON.parse(localStorage.fsLiteMan || "null") || await manifest();
+  const pieces = man.swap_pieces;
+  // 入れ替えAIを3つに分けて、1つずつ読み込んで計算→片付け（一度に使うメモリを約3分の1に）
+  const feeds = [];
   for (let ti = 0; ti < k; ti++) for (let tj = 0; tj < k; tj++) {
     const n = S * S, t = new Float32Array(3 * n);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const p = 4 * ((y * k + ti) * size + (x * k + tj)), q = y * S + x;
       t[q] = cd[p] / 127.5 - 1; t[n + q] = cd[p + 1] / 127.5 - 1; t[2 * n + q] = cd[p + 2] / 127.5 - 1;
     }
-    step(`タイル ${ti * k + tj + 1}/${k * k} 計算開始${GPUINFO}`);
-    const r = await sess.run({source: src, target: new ort.Tensor("float32", t, [1, 3, S, S])});
-    step(`タイル ${ti * k + tj + 1}/${k * k} 計算完了`);
-    const o = r.output.data, mk = r.mask.data;
+    feeds.push({source: new ort.Tensor("float32", emb, [1, 512]), target: new ort.Tensor("float32", t, [1, 3, S, S])});
+  }
+  for (let pi = 0; pi < pieces.length; pi++) {
+    const sess = await session("swap" + pi);
+    for (let ti = 0; ti < feeds.length; ti++) {
+      step(`計算 ${pi + 1}/${pieces.length}・タイル ${ti + 1}/${feeds.length}${GPUINFO}`);
+      const f = feeds[ti], inp = {};
+      for (const name of pieces[pi].in) inp[name] = f[name];
+      const r = await sess.run(inp);
+      for (const name of pieces[pi].out) f[name] = r[name];
+      for (const name of pieces[pi].in) if (name !== "source" && !pieces.slice(pi + 1).some(pp => pp.in.includes(name))) delete f[name];
+    }
+    await release("swap" + pi);
+  }
+  for (let ti = 0; ti < k; ti++) for (let tj = 0; tj < k; tj++) {
+    const f = feeds[ti * k + tj], o = f.output.data, mk = f.mask.data, n = S * S;
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const q = y * S + x, P2 = (y * k + ti) * size + (x * k + tj);
       for (let ch = 0; ch < 3; ch++) outRGB[3 * P2 + ch] = Math.min(1, Math.max(0, o[ch * n + q] * 0.5 + 0.5)) * 255;
@@ -325,7 +340,8 @@ $("runBtn").onclick = async () => {
     if (!fs.length) throw new Error("② の写真から顔が見つかりませんでした");
     const face = fs.sort((a, b) => area(b) - area(a))[0];
     const iod = Math.hypot(face.kps[1][0] - face.kps[0][0], face.kps[1][1] - face.kps[0][1]);
-    const k = Math.max(1, Math.min(2, Math.round(iod / 0.275 / 256)));   // 顔が大きければ 512 で処理
+    const k = $("hq")?.checked ? Math.max(1, Math.min(2, Math.round(iod / 0.275 / 256))) : 1;   // 高画質ONで大きい顔は512
+    if (k > 1) step("高画質(512)で処理");
     const passes = $("strong").checked ? 2 : 1;
     await release("det"); await release("rec");   // メモリ節約: 入れ替えAI（大きい）を読む前に他を片付ける
     for (let p = 0; p < passes; p++) {
