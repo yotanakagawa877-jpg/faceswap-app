@@ -35,7 +35,8 @@ a{color:var(--acc)}
 </head>
 <body>
 <main>
-<h1>顔入れ替え Lite</h1>
+<h1>顔入れ替え Lite <span class="sub" id="ver">v3</span></h1>
+<div class="card" id="crashCard" hidden style="border-color:#ff6b6b"><h2>前回止まった場所</h2><pre id="crashLog" style="white-space:pre-wrap;font-size:12px;color:#9aa1ae;margin:0"></pre><button class="sec" id="crashClear">消す</button></div>
 <div class="sub">iPhoneのGPUだけで処理します（無料・写真は外に送りません）。処理中は画面を開いたままにしてください。</div>
 
 <div class="card" id="setupCard">
@@ -80,6 +81,16 @@ const CACHE = "fs-lite-models-v2";
 const ARC112 = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
 const ARC128 = [[0.36167656, 0.40387734], [0.63696719, 0.40235469], [0.50019687, 0.56044219], [0.38710391, 0.72160547], [0.61507734, 0.72034453]];
 let EP = "webgpu";
+// どこで落ちたか分かるように、手順を記録しておく（ページが落ちても残る）
+function step(t) {
+  const m = (performance.memory?.usedJSHeapSize ? ` JS:${Math.round(performance.memory.usedJSHeapSize / 1048576)}MB` : "");
+  const line = new Date().toLocaleTimeString("ja-JP") + " " + t + m;
+  const a = JSON.parse(localStorage.fsLiteLog || "[]"); a.push(line); localStorage.fsLiteLog = JSON.stringify(a.slice(-30));
+}
+function stepDone() { localStorage.removeItem("fsLiteLog"); }
+(() => { const a = JSON.parse(localStorage.fsLiteLog || "[]");
+  if (a.length) { $("crashCard").hidden = false; $("crashLog").textContent = a.join("\n"); }
+  $("crashClear").onclick = () => { stepDone(); $("crashCard").hidden = true; }; })();
 ort.env.wasm.wasmPaths = new URL("ort/", location.href).href;
 
 // ---------- AIデータの準備（GitHubの非公開の置き場から取り出してiPhoneに保存） ----------
@@ -125,6 +136,7 @@ async function download(onProg) {
       const hit = await c.match(key);
       if (hit) { got += +(hit.headers.get("X-Size") || 0); onProg(got / total); continue; }
       const p = man.files[f].parts[i];
+      step(`DL ${p} 開始`);
       const r = LOCAL ? await fetch("models/" + p) : await ghRaw(p);
       let n = 0;
       const counter = new TransformStream({transform(chunk, ctl) { n += chunk.length; got += chunk.length; onProg(got / total); ctl.enqueue(chunk); }});
@@ -132,9 +144,12 @@ async function download(onProg) {
       // いったん受け取り終わってから保存（途中で切れた不完全なデータを保存しない）
       const blob = await new Response(body).blob();
       if (blob.size !== n) throw new Error("ダウンロードが途中で切れました。もう一度押してください");
+      step(`DL ${p} 受信済み ${n}`);
       await c.put(key, new Response(blob, {headers: {"Content-Type": "application/octet-stream", "X-Size": String(n)}}));
+      step(`DL ${p} 保存済み`);
     }
   }
+  step("DL 全部完了・古い版の削除");
   // 古い版を消す
   for (const req of await c.keys()) {
     const u = new URL(req.url); const name = u.pathname.split("/").pop();
@@ -159,9 +174,12 @@ async function modelBytes(name) {
 const sessions = {};
 async function session(name) {
   if (sessions[name]) return sessions[name];
+  step(`${name} 読み込み開始`);
   const bytes = await modelBytes(name);
+  step(`${name} 読み込み済み ${bytes.length}・AI準備開始(${EP})`);
   const opts = {executionProviders: EP === "webgpu" ? ["webgpu", "wasm"] : ["wasm"], graphOptimizationLevel: "all"};
   sessions[name] = await ort.InferenceSession.create(bytes, opts);
+  step(`${name} AI準備完了`);
   return sessions[name];
 }
 async function release(name) { if (sessions[name]) { await sessions[name].release(); delete sessions[name]; } }
@@ -305,10 +323,12 @@ showSaved();
 $("src").onchange = () => { $("srcThumbs").innerHTML = ""; [...$("src").files].slice(0, 8).forEach(f => { const i = new Image(); i.src = URL.createObjectURL(f); $("srcThumbs").appendChild(i); }); };
 
 $("dlBtn").onclick = async () => {
+  localStorage.removeItem("fsLiteLog"); step("準備ボタン");
   $("dlBtn").disabled = true; bar("dlBar", 0);
   try {
     const man = await download(v => { bar("dlBar", v); $("dlMsg").textContent = `ダウンロード中… ${(100 * v).toFixed(0)}%`; });
     localStorage.fsLiteMan = JSON.stringify(man);
+    stepDone();
     $("dlMsg").textContent = "準備OK。次からはダウンロード不要です。";
     $("setupCard").hidden = true;
   } catch (e) { $("dlMsg").textContent = "準備できませんでした: " + e.message; }
@@ -322,6 +342,7 @@ $("dlBtn").onclick = async () => {
 })();
 
 $("runBtn").onclick = async () => {
+  localStorage.removeItem("fsLiteLog"); step("入れ替えボタン");
   const msg = $("msg"), t0 = performance.now();
   $("runBtn").disabled = true; $("result").innerHTML = ""; bar("runBar", 0);
   try {
@@ -357,9 +378,11 @@ $("runBtn").onclick = async () => {
     for (let p = 0; p < passes; p++) {
       msg.textContent = `入れ替え中… ${p + 1}/${passes}（初回はGPUの準備で少し時間がかかります）`;
       bar("runBar", 0.4 + 0.55 * p / passes);
+      step(`入れ替え ${p + 1}/${passes} 開始 (${k * 256}px)`);
       img = await swapOnce(img, face, emb, k);
     }
     bar("runBar", 1);
+    stepDone();
     const blob = await new Promise(r => img.toBlob(r, "image/jpeg", 0.95));
     const url = URL.createObjectURL(blob);
     $("result").innerHTML = `<img src="${url}"><div class="row"><button id="saveBtn">写真を保存</button></div>`;
