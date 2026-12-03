@@ -35,7 +35,7 @@ a{color:var(--acc)}
 </head>
 <body>
 <main>
-<h1>顔入れ替え Lite <span class="sub" id="ver">v3</span></h1>
+<h1>顔入れ替え Lite <span class="sub" id="ver">v4</span></h1>
 <div class="card" id="crashCard" hidden style="border-color:#ff6b6b"><h2>前回止まった場所</h2><pre id="crashLog" style="white-space:pre-wrap;font-size:12px;color:#9aa1ae;margin:0"></pre><button class="sec" id="crashClear">消す</button></div>
 <div class="sub">iPhoneのGPUだけで処理します（無料・写真は外に送りません）。処理中は画面を開いたままにしてください。</div>
 
@@ -76,8 +76,8 @@ const $ = id => document.getElementById(id);
 const P = new URLSearchParams(location.search);
 const LOCAL = P.has("local");                 // テスト用: ./models/ から読む
 const FORCE_WASM = P.has("wasm");
-const MODELS = {det: "det_10g.onnx", rec: "w600k_r50.fp16.onnx", swap: "hyperswap_1b_256.onnx"};
-const CACHE = "fs-lite-models-v2";
+const MODELS = {det: "det_10g.onnx", rec: "w600k_r50.fp16.onnx", swap: "hyperswap_1b_256.q8.onnx"};
+const CACHE = "fs-lite-models-v3";
 const ARC112 = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
 const ARC128 = [[0.36167656, 0.40387734], [0.63696719, 0.40235469], [0.50019687, 0.56044219], [0.38710391, 0.72160547], [0.61507734, 0.72034453]];
 let EP = "webgpu";
@@ -126,6 +126,7 @@ async function download(onProg) {
     cfg.owner = u.login; localStorage.fsTok = cfg.tok; localStorage.fsOwner = cfg.owner;
   }
   navigator.storage?.persist?.().catch(() => {});
+  for (const k of await caches.keys()) if (k.startsWith("fs-lite-models") && k !== CACHE) await caches.delete(k);   // 古い版を消して容量を空ける
   const man = await manifest();
   const c = await caches.open(CACHE);
   const total = Object.values(MODELS).reduce((a, f) => a + man.files[f].size, 0);
@@ -177,8 +178,13 @@ async function session(name) {
   step(`${name} 読み込み開始`);
   const bytes = await modelBytes(name);
   step(`${name} 読み込み済み ${bytes.length}・AI準備開始(${EP})`);
-  const opts = {executionProviders: EP === "webgpu" ? ["webgpu", "wasm"] : ["wasm"], graphOptimizationLevel: "all"};
-  sessions[name] = await ort.InferenceSession.create(bytes, opts);
+  // 入れ替えAIは圧縮したまま使う（最適化で元の大きさに戻さない）。重みの並べ替えコピーも作らない
+  const big = name === "swap";
+  const opts = {executionProviders: EP === "webgpu" ? [{name: "webgpu", preferredLayout: "NCHW"}, "wasm"] : ["wasm"],
+                graphOptimizationLevel: big ? "disabled" : "all", enableCpuMemArena: false, enableMemPattern: !big};
+  let b = bytes;
+  sessions[name] = await ort.InferenceSession.create(b, opts);
+  b = null;
   step(`${name} AI準備完了`);
   return sessions[name];
 }
